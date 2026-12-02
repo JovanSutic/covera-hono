@@ -404,6 +404,23 @@ export const DeleteEvidenceResponseSchema = z
   })
   .openapi("DeleteEvidenceResponse");
 
+// 5b. Evidence archive
+
+/**
+ * D18 (pre-launch prep): what one entry in the archive is called.
+ *
+ * The host hands this to Aircover, which has to tell a before from an after, so the name
+ * carries the item's ordinal, the asset and the phase. `fileName` is produced
+ * server-side because only the server has the item order, the asset name and the
+ * evidence type in one place.
+ */
+export const EvidenceArchiveEntrySchema = z
+  .object({
+    fileName: z.string(),
+    storageKey: z.string(),
+  })
+  .openapi("EvidenceArchiveEntry");
+
 // 6. Field surface schemas
 //
 // A DIFFERENT TRUST BOUNDARY. The token in the path is the whole credential, so

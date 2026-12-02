@@ -8,6 +8,7 @@ import {
   ConfirmUploadResponseSchema,
   CreateApartmentSchema,
   RequestUploadTokensSchema,
+  UpdateApartmentSchema,
   UploadTokensResponseSchema,
 } from "./apartments.schema";
 import { authGuard } from "@/middleware/authGuard";
@@ -199,6 +200,43 @@ export const confirmUploadRoute = createRoute({
       },
     },
     ...confirmUploadErrors,
+  },
+});
+
+const updateApartmentErrors = errorResponses([
+  ...AUTHED,
+  ...ROLE,
+  ...VALIDATION,
+  "APARTMENT_NOT_FOUND",
+]);
+
+export const updateApartmentRoute = createRoute({
+  method: "patch",
+  path: "/{id}",
+  tags: ["Apartments"],
+  middleware: [authGuard, rolesGuard(["admin"])] as const,
+  request: {
+    params: z.object({
+      id: z.string().uuid("Invalid apartment UUID"),
+    }),
+    body: {
+      content: {
+        "application/json": {
+          schema: UpdateApartmentSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Apartment updated",
+      content: {
+        "application/json": {
+          schema: ApartmentWithLocationSchema,
+        },
+      },
+    },
+    ...updateApartmentErrors,
   },
 });
 

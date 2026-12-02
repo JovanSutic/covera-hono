@@ -35,6 +35,9 @@ import {
   NewIncident,
 } from "@/db";
 import { Variables } from "@/types";
+import { AppError } from "@/core/errors/error.exceptions";
+import { buildZip } from "./zip";
+import { incidentErrors } from "./incidents.errors";
 import { reservationsService } from "../reservations/reservations.service";
 import type {
   CreateIncident,
@@ -123,6 +126,75 @@ export const requiredPhotoTypes = (type: "damage" | "theft"): string[] => [
 /** The `kind` half of an evidence type, derived from the one enum map. */
 export const evidenceKind = (type: string): EvidenceKind =>
   EVIDENCE_KIND[type as keyof typeof EVIDENCE_KIND] ?? "document";
+
+/**
+ * D18 (pre-launch prep): the archive's file names.
+ *
+ * `NN` is the item's 1-based ordinal in the claim, so the bundle reads in the order the
+ * host filed it. `kind` is the phase Aircover asks about: `pre` for the check-in state
+ * photos, `post` for the damage, `doc` for receipts and reports.
+ *
+ * The asset name is SLUGIFIED because it reaches a filesystem: an asset called
+ * `TV 55" / Samsung` must not produce a path separator. Anything outside `[a-z0-9-]` is
+ * dropped, and an empty result falls back to `asset` so a name is always produced.
+ *
+ * De-duplication is the caller's (`uniqueName`): two items can carry the same asset.
+ */
+export function archiveFileName(
+  ordinal: number,
+  assetName: string,
+  evidenceType: string,
+  extension: string,
+): string {
+  const slug =
+    assetName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "asset";
+
+  const kind =
+    evidenceType === "damage_photo_wide" || evidenceType === "damage_photo_closeup"
+      ? "post"
+      : evidenceType === "theft_empty_space_photo"
+        ? "post"
+        : DOCUMENT_EVIDENCE_TYPES.includes(evidenceType as never)
+          ? "doc"
+          : "pre";
+
+  const nn = String(ordinal).padStart(2, "0");
+
+  return `${nn}_${slug}_${kind}.${extension}`;
+}
+
+/**
+ * `name.jpg` → `name-2.jpg`, and so on until the name is unused.
+ *
+ * A zip may legally carry the same name twice, but every extractor then either
+ * overwrites or renames on its own terms, and the operator's whole purpose for
+ * this bundle is that Aircover can tell which file is which (D18). The suffix
+ * goes BEFORE the extension so the file still opens.
+ */
+export function uniqueFileName(name: string, used: Set<string>): string {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+
+  const dot = name.lastIndexOf(".");
+  const stem = dot === -1 ? name : name.slice(0, dot);
+  const extension = dot === -1 ? "" : name.slice(dot);
+
+  let n = 2;
+  let candidate = `${stem}-${n}${extension}`;
+  while (used.has(candidate)) {
+    n += 1;
+    candidate = `${stem}-${n}${extension}`;
+  }
+
+  used.add(candidate);
+  return candidate;
+}
 
 /**
  * A single-use, URL-safe field token (D12). `crypto.randomUUID()` is global in
@@ -1550,6 +1622,89 @@ export const incidentsService = {
         ),
       })),
     );
+  },
+
+  /**
+   * D15/D17 (pre-launch prep): every active piece of evidence on the claim, as
+   * one zip of the STORED bytes.
+   *
+   * The read reuses `getById`'s hydrated tree rather than adding a query: that
+   * read already joins each item's asset (whose name the file names are built
+   * from) and its active evidence, and a second, parallel read is how the
+   * archive would drift from what the claim page shows.
+   *
+   * The bytes go out EXACTLY as R2 returns them. No decode, no resize, no
+   * re-encode — that is invariant 11, and re-encoding is the one thing that
+   * strips the EXIF the operator requires Aircover to receive.
+   */
+  async evidenceArchive(
+    s3: Variables["s3"],
+    bucketName: string,
+    db: Variables["db"],
+    incidentId: string,
+  ): Promise<{ bytes: Uint8Array<ArrayBuffer>; fileName: string }> {
+    const incident = await this.getById(db, incidentId);
+
+    const items = (incident?.items ?? []) as Array<{
+      asset?: { name?: string };
+      evidence?: Array<{ storageKey: string; evidenceType: string }>;
+    }>;
+
+    const rows = items.flatMap((item, index) =>
+      (item.evidence ?? []).map((evidence) => ({
+        ordinal: index + 1,
+        assetName: item.asset?.name ?? "",
+        storageKey: evidence.storageKey,
+        evidenceType: evidence.evidenceType,
+      })),
+    );
+
+    if (rows.length === 0) {
+      throw incidentErrors.archiveEmpty();
+    }
+
+    // Sequential rather than `Promise.all`: a claim's evidence is a handful of
+    // objects, and one in-flight read at a time keeps a large claim from opening
+    // every R2 connection it has at once.
+    const used = new Set<string>();
+    const entries: Array<{ name: string; bytes: Uint8Array }> = [];
+
+    for (const row of rows) {
+      const stored = await s3.send(
+        new GetObjectCommand({ Bucket: bucketName, Key: row.storageKey }),
+      );
+
+      if (!stored.Body) {
+        // Deliberately NOT skipped: a bundle that is quietly missing a photo is
+        // worse than a failed download for the operator's purpose, which is
+        // handing a complete set to Aircover. A 500 rather than a 404 because
+        // the row and the claim are fine — the OBJECT is missing, which is a
+        // broken invariant, not something the caller did or can fix.
+        throw new AppError(500, {
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Something went wrong on our end. Please try again.",
+          meta: {
+            origin: "DEVELOPER",
+            reason: "Evidence object is missing from the bucket",
+            storageKey: row.storageKey,
+          },
+        });
+      }
+
+      const bytes = await stored.Body.transformToByteArray();
+      const dot = row.storageKey.lastIndexOf(".");
+      const extension =
+        dot === -1 ? "bin" : row.storageKey.slice(dot + 1).split("?")[0] || "bin";
+
+      const name = uniqueFileName(
+        archiveFileName(row.ordinal, row.assetName, row.evidenceType, extension),
+        used,
+      );
+
+      entries.push({ name, bytes });
+    }
+
+    return { bytes: buildZip(entries), fileName: `${incidentId}.zip` };
   },
 };
 

@@ -76,6 +76,7 @@ export const ERROR_REGISTRY = {
   INCIDENT_ITEM_EXISTS:     { status: 409, description: "This asset is already an item on the claim." },
   INCIDENT_ITEM_LOCKED:     { status: 409, description: "The item already has evidence and can no longer be re-typed." },
   INCIDENT_NOT_EDITABLE:    { status: 409, description: "The claim has been filed and can no longer be changed." },
+  EVIDENCE_ARCHIVE_EMPTY:   { status: 409, description: "The claim has no evidence to archive." },
 
   // ---- 500 / other ---------------------------------------------------------
   INTERNAL_SERVER_ERROR: { status: 500, description: "An unexpected error occurred." },

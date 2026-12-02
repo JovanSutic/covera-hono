@@ -7,6 +7,7 @@ import {
   deleteEvidenceRoute,
   deleteIncidentItemRoute,
   deleteIncidentRoute,
+  evidenceArchiveRoute,
   getIncidentRoute,
   listIncidentsRoute,
   reissueItemTokenRoute,
@@ -602,6 +603,35 @@ app.openapi(confirmAirbnbFilingRoute, async (c) => {
   }
 
   return c.json(filed, 200);
+});
+
+/**
+ * D15 (pre-launch prep): the evidence bundle.
+ *
+ * Ownership is asserted through `resolveOwnedIncident` like every other
+ * id-scoped host route, so an unknown claim is a 404 and someone else's claim is
+ * a 403 — the archive is not a way around either.
+ *
+ * `Content-Disposition` is what makes a browser download the bytes instead of
+ * trying to render a zip inline, and the name is the one the SERVER minted, so
+ * the envelope describes what is actually inside it.
+ */
+app.openapi(evidenceArchiveRoute, async (c) => {
+  const { id } = c.req.valid("param");
+
+  await resolveOwnedIncident(c, id);
+
+  const { bytes, fileName } = await incidentsService.evidenceArchive(
+    c.get("s3"),
+    c.get("r2BucketName"),
+    c.get("db"),
+    id,
+  );
+
+  return c.body(bytes, 200, {
+    "Content-Type": "application/zip",
+    "Content-Disposition": `attachment; filename="${fileName}"`,
+  });
 });
 
 export default app;

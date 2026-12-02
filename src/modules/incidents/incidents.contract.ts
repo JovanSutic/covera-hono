@@ -1,4 +1,4 @@
-import { createRoute } from "@hono/zod-openapi";
+import { createRoute, z } from "@hono/zod-openapi";
 import {
   AddIncidentItemResponseSchema,
   AttachEvidenceBodySchema,
@@ -591,5 +591,42 @@ export const confirmAirbnbFilingRoute = createRoute({
       },
     },
     ...confirmFilingErrors,
+  },
+});
+
+/**
+ * D15 (pre-launch prep): the claim's evidence as ONE bundle for Aircover.
+ *
+ * Server-side rather than in the browser because the bytes must be the STORED
+ * bytes: re-encoding is what would strip the EXIF, and the API's CORS allow-list
+ * covers only this origin, not the R2 image host.
+ */
+const evidenceArchiveErrors = errorResponses([
+  ...AUTHED,
+  ...ROLE,
+  ...APARTMENT_SCOPED,
+  ...VALIDATION,
+  "INCIDENT_NOT_FOUND",
+  "EVIDENCE_ARCHIVE_EMPTY",
+]);
+
+export const evidenceArchiveRoute = createRoute({
+  method: "get",
+  path: "/{id}/evidence/archive",
+  tags: ["Incidents"],
+  middleware: [authGuard, rolesGuard(["host"])] as const,
+  request: {
+    params: IncidentParamSchema,
+  },
+  responses: {
+    200: {
+      description: "A zip of the claim's evidence, original bytes",
+      content: {
+        "application/zip": {
+          schema: z.string().openapi({ type: "string", format: "binary" }),
+        },
+      },
+    },
+    ...evidenceArchiveErrors,
   },
 });

@@ -187,6 +187,21 @@ export const incidentErrors = defineErrors(
         "This link is no longer valid. It may have expired, or the photos may already " +
         "have been submitted. Ask the host for a new link.",
     },
+    /**
+     * A distinct code rather than a reused one, because every neighbour that
+     * comes close says something untrue here: `EVIDENCE_NOT_FOUND` names a
+     * missing ROW, and `INCIDENT_NOT_READY` is about the filing rule. The bundle
+     * is empty because nothing has been attached yet, and the host's fix is to
+     * add photos — so the code has to say exactly that.
+     */
+    archiveEmpty: {
+      status: 409 as const,
+      code: "EVIDENCE_ARCHIVE_EMPTY" as const,
+      description: "The claim has no evidence to archive.",
+      message:
+        "This claim has no evidence attached yet, so there is nothing to export. " +
+        "Add photos or documents to an item first.",
+    },
   },
   StandardErrorSchema,
 );

@@ -6,6 +6,7 @@ import {
   requestUploadTokensRoute,
   confirmUploadRoute,
   getApartmentsByHostRoute,
+  updateApartmentRoute,
 } from "./apartments.contract";
 import { apartmentsService } from "./apartments.service";
 import { apartmentErrors } from "./apartments.errors";
@@ -110,6 +111,20 @@ app.openapi(confirmUploadRoute, async (c) => {
   );
 
   return c.json(result, 200);
+});
+
+app.openapi(updateApartmentRoute, async (c) => {
+  const db = c.get("db");
+  const body = c.req.valid("json");
+  const { id } = c.req.valid("param");
+
+  const apartment = await apartmentsService.update(db, id, body);
+
+  if (!apartment) {
+    throw apartmentErrors.notFound({ id });
+  }
+
+  return c.json(apartment, 200);
 });
 
 app.openapi(getApartmentsByHostRoute, async (c) => {

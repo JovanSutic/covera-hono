@@ -25,6 +25,36 @@ export const CreateApartmentSchema = InsertApartmentSchema.omit({
   createdAt: true,
 }).openapi("CreateApartment");
 
+/**
+ * D7/D8 (pre-launch prep): `PATCH /apartments/{id}`. There was no apartment update
+ * endpoint at all, so once the times above define every reservation's check-in and
+ * check-out, a wrong value could only be fixed by hand in the database.
+ *
+ * Every field is optional — a partial body is the point of PATCH, and it matches
+ * `UpdateReservationSchema`'s shape.
+ *
+ * The time shape is validated here rather than trusted, and it is `HH:MM`: `z.iso.time()`
+ * with the default precision also accepts `15:00:00`, which the input never sends. The
+ * FE's zod schema mirrors this, but this one wins at runtime.
+ */
+export const TimeOfDaySchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM in 24-hour form")
+  .openapi({ example: "15:00" });
+
+export const UpdateApartmentSchema = z
+  .object({
+    name: z.string().min(1).optional(),
+    address: z.string().min(1).optional(),
+    externalId: z.string().nullable().optional(),
+    currency: z.enum(["EUR", "USD", "GBP", "RSD", "CHF", "CAD", "AUD"]).optional(),
+    checkInTime: TimeOfDaySchema.optional(),
+    checkOutTime: TimeOfDaySchema.optional(),
+  })
+  .openapi("UpdateApartment");
+
+export type UpdateApartment = z.infer<typeof UpdateApartmentSchema>;
+
 export const RequestUploadTokensSchema = z.object({
   fileTypes: z
     .array(
