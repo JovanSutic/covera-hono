@@ -14,7 +14,7 @@ import {
 } from "@/core/errors/error.exceptions";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { ConfirmUploadBody } from "./apartments.schema";
+import { ConfirmUploadBody, UpdateApartment } from "./apartments.schema";
 
 /**
  * The photo cap, and it is PER RESERVATION — not per apartment, despite what this
@@ -78,6 +78,18 @@ export const apartmentsService = {
     }
 
     return result;
+  },
+
+  async update(db: Variables["db"], id: string, patch: UpdateApartment) {
+    const updated = await db
+      .update(apartments)
+      .set(patch)
+      .where(eq(apartments.id, id))
+      .returning();
+
+    if (updated.length === 0) return undefined;
+
+    return this.getById(db, id);
   },
 
   async generateUploadTokens(

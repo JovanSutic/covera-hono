@@ -4,6 +4,7 @@ import apartmentsApp from "./apartments.route";
 import { apartmentErrors } from "./apartments.errors";
 import { S3Client } from "@aws-sdk/client-s3";
 import { usersService } from "../users/users.service";
+import { UpdateApartmentSchema, TimeOfDaySchema } from "./apartments.schema";
 
 const {
   mockGetAll,
@@ -464,5 +465,47 @@ describe("guest access via ?accessId= on the photo chain", () => {
       VALID_UUID,
       expect.objectContaining({ allowAdmin: false }),
     );
+  });
+});
+
+// These are pure-schema checks: they need no DB, no app and no fixtures, so they run in
+// the same suite as the route tests without a mocking harness.
+describe("TimeOfDaySchema", () => {
+  it("accepts 24-hour HH:MM across the day", () => {
+    for (const value of ["00:00", "09:05", "15:00", "23:59"]) {
+      expect(TimeOfDaySchema.safeParse(value).success, value).toBe(true);
+    }
+  });
+
+  it("rejects seconds, 12-hour form, and out-of-range values", () => {
+    for (const value of ["15:00:00", "3:00 PM", "24:00", "15:60", "1500", "15"]) {
+      expect(TimeOfDaySchema.safeParse(value).success, value).toBe(false);
+    }
+  });
+});
+
+describe("UpdateApartmentSchema", () => {
+  it("accepts a partial body, including an empty one", () => {
+    expect(UpdateApartmentSchema.safeParse({}).success).toBe(true);
+    expect(UpdateApartmentSchema.safeParse({ checkInTime: "16:30" }).success).toBe(true);
+    expect(
+      UpdateApartmentSchema.safeParse({ name: "Flat", checkOutTime: "10:00" }).success,
+    ).toBe(true);
+  });
+
+  it("refuses an owner or location reassignment, which this endpoint does not do", () => {
+    // The fields are stripped, not rejected: zod's default object behaviour drops
+    // unknown keys, so the body is still a valid patch. Assert on the parsed output,
+    // not on `success` — that is what proves the value never reaches the UPDATE.
+    const parsed = UpdateApartmentSchema.parse({
+      checkInTime: "16:30",
+      owner: "00000000-0000-0000-0000-000000000000",
+    });
+
+    expect(parsed).toEqual({ checkInTime: "16:30" });
+  });
+
+  it("still refuses a malformed time", () => {
+    expect(UpdateApartmentSchema.safeParse({ checkInTime: "25:00" }).success).toBe(false);
   });
 });

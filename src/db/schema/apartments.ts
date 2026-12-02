@@ -51,6 +51,26 @@ export const apartments = pgTable("apartments", {
 
   externalId: text("external_id"),
 
+  /**
+   * D1 (pre-launch prep): the check-in and check-out times belong to the APARTMENT, not
+   * to each reservation. Before this, the same 15:00 was retyped on every reservation in
+   * the apartment and was free to disagree with itself.
+   *
+   * `text` in `HH:MM`, not a `time` column: `HH:MM` is exactly what `<input type="time">`
+   * reads and writes, and it round-trips through JSON unchanged. A `time` column reaches
+   * the client as `15:00:00`, which every consumer would then have to slice (R3).
+   *
+   * Wall-clock local time. There is no zone, deliberately — a check-in time is a
+   * house rule, not an instant.
+   */
+  checkInTime: text("check_in_time")
+    .default("15:00")
+    .notNull(),
+
+  checkOutTime: text("check_out_time")
+    .default("11:00")
+    .notNull(),
+
   createdAt: timestamp("created_at")
     .defaultNow()
     .notNull(),
