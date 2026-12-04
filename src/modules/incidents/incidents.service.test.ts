@@ -1232,30 +1232,62 @@ describe("evidenceArchiveKind", () => {
 });
 
 describe("beforePhotoRows", () => {
-  it("keeps only checkin_state images, and names them after the shot's first asset", async () => {
+  const CLAIM = [
+    { assetId: "asset-sofa", assetName: "Leather Sofa", ordinal: 1 },
+    { assetId: "asset-tv", assetName: "TV", ordinal: 2 },
+  ];
+
+  it("keeps only the CLAIMED assets' checkin_state images, numbered by the claim", async () => {
     vi.spyOn(reservationsService, "getProofPhotos").mockResolvedValue([
       {
-        assets: [{ name: "Leather Sofa" }, { name: "Coffee Table" }],
+        assets: [{ id: "asset-sofa", name: "Leather Sofa" }],
         images: [
           { storageKey: "reservations/1/sofa.jpg", type: "checkin_state" },
           { storageKey: "reservations/1/damage.jpg", type: "damage" },
         ],
       },
       {
+        // Photographed at check-in but NOT named by the claim: this is the extra
+        // file the operator downloaded, and it must not reach the zip.
+        assets: [{ id: "asset-lamp", name: "Floor Lamp" }],
+        images: [{ storageKey: "reservations/1/lamp.jpg", type: "checkin_state" }],
+      },
+      {
+        assets: [{ id: "asset-tv", name: "TV" }],
+        images: [{ storageKey: "reservations/1/tv.jpg", type: "checkin_state" }],
+      },
+    ] as never);
+
+    await expect(
+      beforePhotoRows({} as never, RESERVATION_ID, CLAIM),
+    ).resolves.toEqual([
+      { ordinal: 1, assetName: "Leather Sofa", storageKey: "reservations/1/sofa.jpg" },
+      { ordinal: 2, assetName: "TV", storageKey: "reservations/1/tv.jpg" },
+    ]);
+  });
+
+  it("drops a shot that covers no claimed asset", async () => {
+    vi.spyOn(reservationsService, "getProofPhotos").mockResolvedValue([
+      {
         assets: [],
         images: [{ storageKey: "reservations/1/wall.jpg", type: "checkin_state" }],
       },
     ] as never);
 
-    await expect(beforePhotoRows({} as never, RESERVATION_ID)).resolves.toEqual([
-      { ordinal: 1, assetName: "Leather Sofa", storageKey: "reservations/1/sofa.jpg" },
-      { ordinal: 2, assetName: "", storageKey: "reservations/1/wall.jpg" },
-    ]);
+    await expect(
+      beforePhotoRows({} as never, RESERVATION_ID, CLAIM),
+    ).resolves.toEqual([]);
   });
 
-  it("is empty, not an error, for a stay with no before photos", async () => {
-    vi.spyOn(reservationsService, "getProofPhotos").mockResolvedValue([] as never);
+  it("does not even read the stay when the claim names no assets", async () => {
+    const getProofPhotos = vi
+      .spyOn(reservationsService, "getProofPhotos")
+      .mockResolvedValue([] as never);
+    // The spy is shared across this file's cases, so its history is cleared
+    // before the assertion that no read happened.
+    getProofPhotos.mockClear();
 
-    await expect(beforePhotoRows({} as never, RESERVATION_ID)).resolves.toEqual([]);
+    await expect(beforePhotoRows({} as never, RESERVATION_ID, [])).resolves.toEqual([]);
+    expect(getProofPhotos).not.toHaveBeenCalled();
   });
 });
