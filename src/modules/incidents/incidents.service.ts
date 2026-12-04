@@ -163,31 +163,59 @@ export function evidenceArchiveKind(evidenceType: string): ArchiveKind {
  * `checkin_state` images are taken: a `damage` image belongs to the after half
  * and would duplicate a `claim_evidence` entry.
  *
- * A shot may cover several assets and an image carries no asset of its own, so
- * the asset NAME is the first one the shot covers. That is a choice, not a fact
+ * SCOPED TO THE CLAIM. A stay is photographed asset by asset at check-in, so its
+ * proof shots cover the whole apartment while the claim names only some of them.
+ * A shot contributes a row only when it covers an asset the claim names, so the
+ * zip cannot carry before photos of undamaged assets.
+ *
+ * The row's `ordinal` and `assetName` come from the CLAIM ITEM, not the shot, so
+ * `NN_<asset>_pre` pairs with the `NN_<asset>_post` the after half minted. A shot
+ * covering several claimed assets is named after the first the claim lists. That
+ * is a choice, not a fact
  * — recorded here so it is not mistaken for one. It affects the file name only;
  * the bytes, which are what AirCover reads, do not depend on it.
  */
 export async function beforePhotoRows(
   db: Variables["db"],
   reservationId: string,
+  claimAssets: ReadonlyArray<{
+    assetId: string;
+    assetName: string;
+    ordinal: number;
+  }>,
 ): Promise<Array<{ ordinal: number; assetName: string; storageKey: string }>> {
+  const byAssetId = new Map(claimAssets.map((asset) => [asset.assetId, asset]));
+
+  if (byAssetId.size === 0) return [];
+
   const shots = (await reservationsService.getProofPhotos(db, reservationId)) as Array<{
-    assets?: Array<{ name?: string }>;
+    assets?: Array<{ id?: string; name?: string }>;
     images?: Array<{ storageKey: string; type: string }>;
   }>;
 
   const rows: Array<{ ordinal: number; assetName: string; storageKey: string }> = [];
 
-  shots.forEach((shot, index) => {
-    const assetName = shot.assets?.[0]?.name ?? "";
+  for (const shot of shots) {
+    const claimed = (shot.assets ?? []).find(
+      (asset): asset is { id: string; name?: string } =>
+        Boolean(asset.id) && byAssetId.has(asset.id as string),
+    );
+
+    if (!claimed) continue;
+
+    const claimItem = byAssetId.get(claimed.id);
+    if (!claimItem) continue;
 
     for (const image of shot.images ?? []) {
       if (image.type !== "checkin_state") continue;
 
-      rows.push({ ordinal: index + 1, assetName, storageKey: image.storageKey });
+      rows.push({
+        ordinal: claimItem.ordinal,
+        assetName: claimItem.assetName,
+        storageKey: image.storageKey,
+      });
     }
-  });
+  }
 
   return rows;
 }
@@ -1695,6 +1723,7 @@ export const incidentsService = {
     const incident = await this.getById(db, incidentId);
 
     const items = (incident?.items ?? []) as Array<{
+      assetId: string;
       asset?: { name?: string };
       evidence?: Array<{ storageKey: string; evidenceType: string }>;
     }>;
@@ -1769,7 +1798,17 @@ export const incidentsService = {
     // `NN_<asset>_post` sort next to each other in a file listing. They are read
     // from `apartment_images`, a different table, which is why this is a second
     // pass and not a second source on `rows`.
-    const before = await beforePhotoRows(db, incident!.reservationId);
+    // The claim's own assets, in the SAME order `rows` numbers them (`items` is
+    // `createdAt ASC` from `getById`), so a pre file and its post file share an
+    // `NN_` prefix. Built here rather than inside the helper so the scoping rule
+    // and the numbering rule read from one source: the claim.
+    const claimAssets = items.map((item, index) => ({
+      assetId: item.assetId,
+      assetName: item.asset?.name ?? "",
+      ordinal: index + 1,
+    }));
+
+    const before = await beforePhotoRows(db, incident!.reservationId, claimAssets);
 
     for (const row of before) {
       await append(row.ordinal, row.assetName, "pre", row.storageKey);
