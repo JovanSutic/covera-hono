@@ -24,7 +24,10 @@ import {
   buildPhotoAllowance,
   TOKEN_TTL_MS,
   EMERGENCY_WINDOW_MS,
+  evidenceArchiveKind,
+  beforePhotoRows,
 } from "./incidents.service";
+import { reservationsService } from "../reservations/reservations.service";
 
 vi.mock("@aws-sdk/s3-request-presigner", () => ({
   getSignedUrl: vi.fn().mockResolvedValue("https://upload.example/presigned"),
@@ -1209,5 +1212,50 @@ describe("field grants mirror the item token — D18", () => {
     // and the item one is the one nothing reads any more.
     expect(grant!.accessId).toBe(item!.cleanerToken);
     expect(grant!.incidentItemId).toBe(ITEM_ID);
+  });
+});
+
+describe("evidenceArchiveKind", () => {
+  it("calls every photo a post photo and every receipt a document", () => {
+    expect(evidenceArchiveKind("damage_photo_wide")).toBe("post");
+    expect(evidenceArchiveKind("damage_photo_closeup")).toBe("post");
+    expect(evidenceArchiveKind("theft_empty_space_photo")).toBe("post");
+    expect(evidenceArchiveKind("police_report")).toBe("doc");
+  });
+
+  it("never derives `pre` from an evidence type — a before photo is not one", () => {
+    // The whole point of the change: `pre` comes from `beforePhotoRows`, whose
+    // rows are `apartment_images`, not `claim_evidence`. If an evidence type ever
+    // mapped to `pre` the two halves would be indistinguishable in the zip.
+    expect(["damage_photo_wide", "police_report"].map(evidenceArchiveKind)).not.toContain("pre");
+  });
+});
+
+describe("beforePhotoRows", () => {
+  it("keeps only checkin_state images, and names them after the shot's first asset", async () => {
+    vi.spyOn(reservationsService, "getProofPhotos").mockResolvedValue([
+      {
+        assets: [{ name: "Leather Sofa" }, { name: "Coffee Table" }],
+        images: [
+          { storageKey: "reservations/1/sofa.jpg", type: "checkin_state" },
+          { storageKey: "reservations/1/damage.jpg", type: "damage" },
+        ],
+      },
+      {
+        assets: [],
+        images: [{ storageKey: "reservations/1/wall.jpg", type: "checkin_state" }],
+      },
+    ] as never);
+
+    await expect(beforePhotoRows({} as never, RESERVATION_ID)).resolves.toEqual([
+      { ordinal: 1, assetName: "Leather Sofa", storageKey: "reservations/1/sofa.jpg" },
+      { ordinal: 2, assetName: "", storageKey: "reservations/1/wall.jpg" },
+    ]);
+  });
+
+  it("is empty, not an error, for a stay with no before photos", async () => {
+    vi.spyOn(reservationsService, "getProofPhotos").mockResolvedValue([] as never);
+
+    await expect(beforePhotoRows({} as never, RESERVATION_ID)).resolves.toEqual([]);
   });
 });

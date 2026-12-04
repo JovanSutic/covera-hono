@@ -140,10 +140,68 @@ export const evidenceKind = (type: string): EvidenceKind =>
  *
  * De-duplication is the caller's (`uniqueName`): two items can carry the same asset.
  */
+/** Which half of the pre/post record an archive entry belongs to. */
+export type ArchiveKind = "pre" | "post" | "doc";
+
+/**
+ * The only three kinds an archive entry can be, decided from the evidence
+ * row's own type: a document is a document, and every photo in
+ * `claim_evidence` is a POST photo. `pre` is not reachable from this function
+ * and that is the point — a before photo is not a `claim_evidence` row, so its
+ * kind is passed in by the caller that read it (`beforePhotoRows`).
+ */
+export function evidenceArchiveKind(evidenceType: string): ArchiveKind {
+  return DOCUMENT_EVIDENCE_TYPES.includes(evidenceType as never) ? "doc" : "post";
+}
+
+/**
+ * The PRE photos for one reservation, flattened into archive rows.
+ *
+ * `getProofPhotos` is reused, not reimplemented: it already answers "this stay's
+ * photos, active and not soft-deleted, with the assets each shot covers" — the
+ * same read the inspection tree and the host's photo dialog use. Only
+ * `checkin_state` images are taken: a `damage` image belongs to the after half
+ * and would duplicate a `claim_evidence` entry.
+ *
+ * A shot may cover several assets and an image carries no asset of its own, so
+ * the asset NAME is the first one the shot covers. That is a choice, not a fact
+ * — recorded here so it is not mistaken for one. It affects the file name only;
+ * the bytes, which are what AirCover reads, do not depend on it.
+ */
+export async function beforePhotoRows(
+  db: Variables["db"],
+  reservationId: string,
+): Promise<Array<{ ordinal: number; assetName: string; storageKey: string }>> {
+  const shots = (await reservationsService.getProofPhotos(db, reservationId)) as Array<{
+    assets?: Array<{ name?: string }>;
+    images?: Array<{ storageKey: string; type: string }>;
+  }>;
+
+  const rows: Array<{ ordinal: number; assetName: string; storageKey: string }> = [];
+
+  shots.forEach((shot, index) => {
+    const assetName = shot.assets?.[0]?.name ?? "";
+
+    for (const image of shot.images ?? []) {
+      if (image.type !== "checkin_state") continue;
+
+      rows.push({ ordinal: index + 1, assetName, storageKey: image.storageKey });
+    }
+  });
+
+  return rows;
+}
+
+/**
+ * `NN_<asset-slug>_<kind>.<ext>`.
+ *
+ * De-duplication is the caller's (`uniqueFileName`): two items can carry the
+ * same asset.
+ */
 export function archiveFileName(
   ordinal: number,
   assetName: string,
-  evidenceType: string,
+  kind: ArchiveKind,
   extension: string,
 ): string {
   const slug =
@@ -152,15 +210,6 @@ export function archiveFileName(
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "asset";
-
-  const kind =
-    evidenceType === "damage_photo_wide" || evidenceType === "damage_photo_closeup"
-      ? "post"
-      : evidenceType === "theft_empty_space_photo"
-        ? "post"
-        : DOCUMENT_EVIDENCE_TYPES.includes(evidenceType as never)
-          ? "doc"
-          : "pre";
 
   const nn = String(ordinal).padStart(2, "0");
 
@@ -1655,7 +1704,7 @@ export const incidentsService = {
         ordinal: index + 1,
         assetName: item.asset?.name ?? "",
         storageKey: evidence.storageKey,
-        evidenceType: evidence.evidenceType,
+        kind: evidenceArchiveKind(evidence.evidenceType),
       })),
     );
 
@@ -1669,9 +1718,20 @@ export const incidentsService = {
     const used = new Set<string>();
     const entries: Array<{ name: string; bytes: Uint8Array }> = [];
 
-    for (const row of rows) {
+    const extensionOf = (storageKey: string): string => {
+      const dot = storageKey.lastIndexOf(".");
+
+      return dot === -1 ? "bin" : storageKey.slice(dot + 1).split("?")[0] || "bin";
+    };
+
+    const append = async (
+      ordinal: number,
+      assetName: string,
+      kind: ArchiveKind,
+      storageKey: string,
+    ) => {
       const stored = await s3.send(
-        new GetObjectCommand({ Bucket: bucketName, Key: row.storageKey }),
+        new GetObjectCommand({ Bucket: bucketName, Key: storageKey }),
       );
 
       if (!stored.Body) {
@@ -1686,22 +1746,33 @@ export const incidentsService = {
           meta: {
             origin: "DEVELOPER",
             reason: "Evidence object is missing from the bucket",
-            storageKey: row.storageKey,
+            storageKey,
           },
         });
       }
 
       const bytes = await stored.Body.transformToByteArray();
-      const dot = row.storageKey.lastIndexOf(".");
-      const extension =
-        dot === -1 ? "bin" : row.storageKey.slice(dot + 1).split("?")[0] || "bin";
-
       const name = uniqueFileName(
-        archiveFileName(row.ordinal, row.assetName, row.evidenceType, extension),
+        archiveFileName(ordinal, assetName, kind, extensionOf(storageKey)),
         used,
       );
 
       entries.push({ name, bytes });
+    };
+
+    for (const row of rows) {
+      await append(row.ordinal, row.assetName, row.kind, row.storageKey);
+    }
+
+    // The BEFORE half (prep item 4): the guest's own `checkin_state` photos for
+    // this stay, appended after the after photos so `NN_<asset>_pre` and
+    // `NN_<asset>_post` sort next to each other in a file listing. They are read
+    // from `apartment_images`, a different table, which is why this is a second
+    // pass and not a second source on `rows`.
+    const before = await beforePhotoRows(db, incident!.reservationId);
+
+    for (const row of before) {
+      await append(row.ordinal, row.assetName, "pre", row.storageKey);
     }
 
     return { bytes: buildZip(entries), fileName: `${incidentId}.zip` };
