@@ -224,6 +224,26 @@ describe("Users routes", () => {
     expect(data.success).toBe(true);
   });
 
+  it("passes the environment's web origin to the service", async () => {
+    process.env.WEB_ORIGIN = "https://coveralog.com";
+    setupSuccessfulGuards();
+    mockedService.invite.mockReturnValue({ success: true });
+
+    await testApp.request(`/users/${VALID_UUID}/invite`, {
+      method: "POST",
+      headers: { Authorization: MOCK_JWT },
+    });
+
+    expect(mockedService.invite).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      VALID_UUID,
+      "https://coveralog.com/update-password",
+    );
+
+    delete process.env.WEB_ORIGIN;
+  });
+
   it("POST /users/:id/invite keeps provider text out of the client-facing message", async () => {
     setupSuccessfulGuards();
     mockedService.invite.mockRejectedValue(
