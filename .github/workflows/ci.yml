@@ -1,0 +1,40 @@
+name: CI
+
+# The pull-request gate. deploy.yml / deploy-dev.yml run on push to their branch, so they can only
+# report a failure *after* it has merged and begun to deploy. This runs on the pull request, which
+# is what a ruleset's required status check reads.
+#
+# The job name matters: `ci` is the string to add to the required-status-checks list of BOTH the
+# `develop` and `main` rulesets (runbook §8 D2/D3). Renaming the job without updating the rulesets
+# silently stops enforcing it — GitHub waits for a check that never reports, or drops the
+# requirement, depending on how the ruleset was saved.
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      # `gate:openapi` is the same command the operator runs locally. It needs no secrets: the
+      # typecheck, lint and suite never open a connection, and the openapi check tolerates a missing
+      # .env (step 3.1). NODE_ENV=test is required for that last check — /openapi.json is only served
+      # with the db/supabase/s3 middlewares skipped when NODE_ENV is `test`; otherwise it is a 500
+      # BOOTSTRAP. This is the one place that env var is load-bearing in CI.
+      - name: Gate
+        run: npm run gate:openapi
+        env:
+          NODE_ENV: test

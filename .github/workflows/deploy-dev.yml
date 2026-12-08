@@ -1,0 +1,66 @@
+name: Deploy development
+
+on:
+  push:
+    branches:
+      - develop
+
+# Dev answers on covera-api.josutic-sutic.workers.dev and deploys the script covera-api.
+# The Cloudflare Environment is named `development`; the wrangler environment is `dev`.
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: development
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      # `npm run gate`, not `npm run test`: `test` is vitest's watch mode, and the gate is the
+      # same command the operator runs locally, so a green local run means a green CI run.
+      # The openapi check inside the gate needs no .env (it was fixed to tolerate its absence).
+      - name: Gate
+        run: npm run gate:openapi
+        env:
+          NODE_ENV: test
+
+      - name: Migrate database
+        run: npx drizzle-kit migrate
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      # Secrets are pushed before the deploy that needs them: a worker's first deploy has no
+      # bindings, and `vars` come from wrangler.toml. Every name is set on every run, so a
+      # rotated value converges on the next deploy rather than lingering.
+      #
+      # `wrangler secret bulk` with no file argument reads JSON from stdin, so the node one-liner
+      # pipes the seven values in. It exits 1 if any is unset, so a half-configured Environment
+      # fails the workflow instead of deploying a worker with six of seven bindings.
+      - name: Push secrets
+        run: |
+          node -e 'const k=["DATABASE_URL","SUPABASE_URL","SUPABASE_SERVICE_ROLE_KEY","R2_ENDPOINT_URL","R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET_NAME"];const o={};for(const n of k){const v=process.env[n];if(!v){console.error("missing secret: "+n);process.exit(1);}o[n]=v;}process.stdout.write(JSON.stringify(o));' \
+            | npx wrangler secret bulk --env dev
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+
+      - name: Deploy to Cloudflare
+        run: npx wrangler deploy --env dev
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
