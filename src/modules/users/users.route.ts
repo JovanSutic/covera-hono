@@ -10,6 +10,7 @@ import {
 import { usersService } from "./users.service";
 import { userErrors } from "./users.errors";
 import { NotFoundException } from "@/core/errors/error.exceptions";
+import { runtimeConfig } from "@/config/environment";
 
 const app = createModuleApp();
 
@@ -51,7 +52,7 @@ app.openapi(inviteUserRoute, async (c) => {
   const { id } = c.req.valid("param");
 
   try {
-    const inviteResult = await usersService.invite(db, supabase, id);
+    const inviteResult = await usersService.invite(db, supabase, id, `${runtimeConfig(c).webOrigin}/update-password`);
 
     if (!inviteResult) {
       throw userErrors.notFound({ id });

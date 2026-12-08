@@ -53,10 +53,10 @@ const RULES = [
 
 const failures = [];
 
-const run = (label, cmd) => {
+const run = (label, cmd, env) => {
   const started = Date.now();
   try {
-    const out = execSync(cmd, { cwd: ROOT, encoding: "utf8", stdio: "pipe", timeout: 600_000 });
+    const out = execSync(cmd, { cwd: ROOT, encoding: "utf8", stdio: "pipe", timeout: 600_000, env });
     const secs = ((Date.now() - started) / 1000).toFixed(1);
     console.log(`  ok    ${label} (${secs}s)`);
     return { ok: true, out };
@@ -141,7 +141,10 @@ if (OPENAPI) {
   if (!paths.length) { console.error('openapi document has no paths'); process.exit(1); }
   console.log('openapi: ' + paths.length + ' paths generated');
 })();`;
-  const res = run("openapi", `npx tsx --env-file=.env -e "${script.replace(/"/g, '\\"')}"`);
+  const res = run("openapi", `npx tsx --env-file-if-exists=.env -e "${script.replace(/"/g, '\\"')}"`, {
+    ...process.env,
+    NODE_ENV: "test",
+  });
   if (res.ok && res.out.trim()) console.log(`        ${res.out.trim().split("\n").pop()}`);
 }
 

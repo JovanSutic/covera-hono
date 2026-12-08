@@ -3,3 +3,29 @@ main = "src/index.ts"
 compatibility_date = "2026-06-01"
 
 compatibility_flags = ["nodejs_compat"]
+
+[vars]
+CORS_ORIGINS = "http://localhost:5173,https://covera.josutic-sutic.workers.dev,https://covera-dev.josutic-sutic.workers.dev"
+WEB_ORIGIN = "https://covera.josutic-sutic.workers.dev"
+API_PUBLIC_URL = "https://covera-api.josutic-sutic.workers.dev"
+
+[env.dev]
+name = "covera-api"
+
+[env.dev.vars]
+CORS_ORIGINS = "http://localhost:5173,https://covera.josutic-sutic.workers.dev,https://covera-dev.josutic-sutic.workers.dev"
+WEB_ORIGIN = "https://covera.josutic-sutic.workers.dev"
+API_PUBLIC_URL = "https://covera-api.josutic-sutic.workers.dev"
+
+[env.prod]
+name = "covera-api-prod"
+workers_dev = false
+
+[env.prod.vars]
+CORS_ORIGINS = "https://coveralog.com"
+WEB_ORIGIN = "https://coveralog.com"
+API_PUBLIC_URL = "https://api.coveralog.com"
+
+[[env.prod.routes]]
+pattern = "api.coveralog.com"
+custom_domain = true

@@ -102,15 +102,14 @@ export const usersService = {
     db: Variables["db"],
     supabase: SupabaseClient,
     id: string,
+    redirectTo: string,
   ): Promise<{ success: boolean } | null> {
     const userRecord = await this.getById(db, id);
     if (!userRecord) return null;
 
     const { data, error } = await supabase.auth.admin.inviteUserByEmail(
       userRecord.email,
-      {
-        redirectTo: "https://covera.josutic-sutic.workers.dev/update-password",
-      },
+      { redirectTo },
     );
 
     if (error || !data.user) {

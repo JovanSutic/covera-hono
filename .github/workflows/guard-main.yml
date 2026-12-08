@@ -1,0 +1,26 @@
+name: Guard main
+
+# GitHub branch protection cannot express "only this source branch may open a PR". A required
+# status check can: this job fails unless the pull request's head branch is `develop`, and the
+# `main` ruleset lists `source-branch` as required, so a PR from anywhere else cannot merge.
+#
+# It runs on pull_request only. `github.head_ref` is the source branch and does not exist on
+# `push` events at all, so this check cannot be a push check — including it in a ruleset that
+# also guards pushes is fine, but do not add a `push` trigger here.
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  source-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless the PR comes from develop
+        run: |
+          echo "PR head branch: ${{ github.head_ref }}"
+          if [ "${{ github.head_ref }}" != "develop" ]; then
+            echo "::error::Pull requests into main must come from develop, not '${{ github.head_ref }}'."
+            exit 1
+          fi
+          echo "Source branch is develop."
