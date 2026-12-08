@@ -11,6 +11,9 @@ export type Bindings = {
   DATABASE_URL: string;
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
+  CORS_ORIGINS: string;
+  WEB_ORIGIN: string;
+  API_PUBLIC_URL: string;
 };
 
 export type Variables = {

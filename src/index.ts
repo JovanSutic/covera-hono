@@ -16,6 +16,7 @@ import { supabaseMiddleware } from "./middleware/supabase";
 import { s3Middleware } from "./middleware/s3";
 import { renderError, toErrorResponse, validationHook } from "./core/errors/error.handler";
 import { cors } from "hono/cors";
+import { runtimeConfig } from "./config/environment";
 
 const app = new OpenAPIHono<App>({
   defaultHook: validationHook,
@@ -36,10 +37,19 @@ app.notFound((c) => {
   return c.json(body, 404);
 });
 
+/**
+ * The allowlist differs per environment (dev also trusts localhost; prod trusts only
+ * `coveralog.com`), so it is read from the binding per request. Hono's function form is the only
+ * shape that can see `c.env` — a literal array is captured before any binding exists (D10).
+ *
+ * An origin that is not on the list gets no `Access-Control-Allow-Origin` header at all, which is
+ * what a browser needs to refuse the response. Returning `false` would set the header to the
+ * string "false", which does not.
+ */
 app.use(
   "*",
   cors({
-    origin: ["http://localhost:5173", "https://covera.josutic-sutic.workers.dev"],
+    origin: (origin, c) => (runtimeConfig(c).corsOrigins.includes(origin) ? origin : null),
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Content-Type", "Authorization"],
     credentials: true,
@@ -63,13 +73,17 @@ app.route("/incidents", incidentsRoutes);
 app.route("/field/ingest", incidentsFieldRoutes);
 app.route("/special-access", specialAccessRoutes);
 
-app.doc("/openapi.json", {
+app.doc("/openapi.json", (c) => ({
   openapi: "3.0.0",
   info: {
-    title: "Hono API",
+    title: "Covera API",
     version: "1.0.0",
   },
-});
+  // "Separate API docs per environment" is satisfied by the two deployments serving their own
+  // `/docs`, and this makes the document point at the deployment that is serving it. Swagger UI's
+  // "Try it out" sends requests here, so a dev page that pointed at prod would be a footgun (D12).
+  servers: [{ url: runtimeConfig(c).apiPublicUrl }],
+}));
 
 /**
  * The access-link credential, declared for code generation only. The guard is
