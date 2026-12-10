@@ -36,6 +36,7 @@ import {
 } from "@/db";
 import { Variables } from "@/types";
 import { AppError } from "@/core/errors/error.exceptions";
+import { findPreviousStayId } from "@/core/utils/stay-window";
 import { buildZip } from "./zip";
 import { incidentErrors } from "./incidents.errors";
 import { reservationsService } from "../reservations/reservations.service";
@@ -1624,52 +1625,15 @@ export const incidentsService = {
     before: Date,
     assetId: string,
   ): Promise<Array<{ storageKey: string; downloadUrl: string }>> {
-    const [previous] = await db
-      .select({ id: reservations.id })
-      .from(reservations)
-      .where(
-        and(
-          eq(reservations.apartmentId, apartmentId),
-          lt(
-            sql`COALESCE(
-              CASE WHEN ${reservations.alternativeCheckOutDatetime} > '1970-01-02'::timestamptz
-                   THEN ${reservations.alternativeCheckOutDatetime}
-                   ELSE NULL END,
-              ${reservations.checkOutDatetime}
-            )`,
-            before.toISOString(),
-          ),
-          exists(
-            db
-              .select({ one: sql`1` })
-              .from(apartmentImages)
-              .where(
-                and(
-                  eq(apartmentImages.reservationId, reservations.id),
-                  eq(apartmentImages.status, "active"),
-                  eq(apartmentImages.type, "checkin_state"),
-                ),
-              ),
-          ),
-        ),
-      )
-      .orderBy(
-        sql`COALESCE(
-          CASE WHEN ${reservations.alternativeCheckOutDatetime} > '1970-01-02'::timestamptz
-               THEN ${reservations.alternativeCheckOutDatetime}
-               ELSE NULL END,
-          ${reservations.checkOutDatetime}
-        ) DESC`,
-      )
-      .limit(1);
+    const previousId = await findPreviousStayId(db, apartmentId, before);
 
-    if (!previous) return [];
+    if (!previousId) return [];
 
     // The SHOTS are the framing unit the client overlays against, and the
     // mapper is the repo's one implementation of "a shot with its images and
     // assets" — reusing it is what keeps this payload from drifting from the
     // inspection tree and the reservation photo read.
-    const shots = (await reservationsService.getProofPhotos(db, previous.id)) as Array<{
+    const shots = (await reservationsService.getProofPhotos(db, previousId)) as Array<{
       images: Array<{ type: string; storageKey: string }>;
       assets: Array<{ id: string }>;
     }>;

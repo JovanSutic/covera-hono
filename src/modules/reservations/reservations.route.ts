@@ -3,6 +3,8 @@ import {
   getReservationsByApartmentRoute,
   getReservationByIdRoute,
   getReservationPhotosRoute,
+  getReferencePhotosRoute,
+  approvePhotosRoute,
   createReservationRoute,
   updateReservationRoute,
   deleteReservationRoute,
@@ -95,6 +97,39 @@ app.openapi(getReservationPhotosRoute, async (c) => {
   return c.json(photos, 200);
 });
 
+app.openapi(getReferencePhotosRoute, async (c) => {
+  const { id } = c.req.valid("param");
+  const s3 = c.get("s3");
+  const bucketName = c.get("r2BucketName");
+
+  const db = await resolveOwnedReservation(c, id);
+
+  const references = await reservationsService.getReferencePhotos(
+    db,
+    s3,
+    bucketName,
+    id,
+  );
+
+  return c.json(references, 200);
+});
+
+app.openapi(approvePhotosRoute, async (c) => {
+  const { id } = c.req.valid("param");
+
+  // The same shared front half both reservation-scoped reads use: it asserts
+  // ownership and answers RESERVATION_NOT_FOUND before anything is written.
+  const db = await resolveOwnedReservation(c, id);
+
+  const approved = await reservationsService.approvePhotos(db, id);
+
+  if (!approved) {
+    throw reservationErrors.notFound({ id });
+  }
+
+  return c.json(approved, 200);
+});
+
 app.openapi(createReservationRoute, async (c) => {
   const db = c.get("db");
   const body = c.req.valid("json");
@@ -145,7 +180,7 @@ app.openapi(updateReservationRoute, async (c) => {
         code: "VALIDATION_ERROR",
         message:
           "An access link may only record that the proofs are done. It can set " +
-          "hasPhotoProof and status (COVERED), and nothing else.",
+          "hasPhotoProof, and nothing else.",
         details: completion.error.issues.map((issue) => ({
           field: issue.path.join(".") || "body",
           message: issue.message,

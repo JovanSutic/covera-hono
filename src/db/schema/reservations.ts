@@ -54,6 +54,12 @@ export const reservations = pgTable(
     // Indicates whether the reservation inspection photo requirements have been satisfied
     hasPhotoProof: boolean("has_photo_proof").default(false).notNull(),
 
+    // D6/D7 (feature 58): the host's photo approval. While this is false and the
+    // effective check-in has not passed, photos may be taken and retaken; it is the
+    // ONLY path to COVERED. One-way: there is no un-approve, so no timestamp and no
+    // actor column — both would be state the retake window would have to handle.
+    photosApproved: boolean("photos_approved").default(false).notNull(),
+
     status: reservationStatusEnum("status").default("PENDING_PROOF").notNull(),
 
     proofWindowHours: integer("proof_window_hours").default(4).notNull(),

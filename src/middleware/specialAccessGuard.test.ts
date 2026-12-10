@@ -393,4 +393,46 @@ describe("specialAccessGuard — the token path", () => {
     // A target that does not resolve must not reach the owner lookup.
     expect(mockResolveApartmentOwner).not.toHaveBeenCalled();
   });
+
+  /**
+   * D27 (feature 58): `GET /reservations/{id}/reference-photos` binds by
+   * `reservationParam`, not `apartmentParam`. An apartment binding would let a link
+   * minted for one stay read another stay's reference photos in the same apartment —
+   * and every other case in this file would still pass, because both bindings admit a
+   * grant whose apartment matches.
+   */
+  it("403s a reference-photos link minted for ANOTHER stay in the same apartment", async () => {
+    const app = buildApp({
+      scope: "inspection_proof",
+      bind: { kind: "reservationParam", param: "id" },
+      roles: ["admin", "host"],
+    });
+    mockResolveByToken.mockResolvedValue({
+      ...grant,
+      reservationId: OTHER_RESERVATION_ID,
+    });
+
+    const res = await call(app, "?accessId=good");
+
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.code).toBe("SPECIAL_ACCESS_SCOPE_MISMATCH");
+    // The refusal is decided on the grant's own reservation id, before the apartment's
+    // owner is ever read.
+    expect(mockResolveApartmentOwner).not.toHaveBeenCalled();
+  });
+
+  it("admits a reference-photos link minted for THIS stay", async () => {
+    const app = buildApp({
+      scope: "inspection_proof",
+      bind: { kind: "reservationParam", param: "id" },
+      roles: ["admin", "host"],
+    });
+    mockResolveByToken.mockResolvedValue(grant);
+    mockResolveApartmentOwner.mockResolvedValue(OWNER);
+
+    const res = await call(app, "?accessId=good");
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).who).toBe(OWNER.id);
+  });
 });

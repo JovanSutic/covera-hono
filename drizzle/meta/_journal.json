@@ -127,6 +127,13 @@
       "when": 1796231598411,
       "tag": "0017_violet_talos",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796924459428,
+      "tag": "0018_curved_proteus",
+      "breakpoints": true
     }
   ]
 }

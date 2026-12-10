@@ -90,6 +90,8 @@ app.openapi(requestUploadTokensRoute, async (c) => {
 
 app.openapi(confirmUploadRoute, async (c) => {
   const db = c.get("db");
+  const s3 = c.get("s3");
+  const bucketName = c.get("r2BucketName");
   const { id: apartmentId } = c.req.valid("param");
   const body = c.req.valid("json");
   const user = c.get("user");
@@ -106,6 +108,8 @@ app.openapi(confirmUploadRoute, async (c) => {
 
   const result = await apartmentsService.syncUploadedPhotos(
     db,
+    s3,
+    bucketName,
     apartmentId,
     body,
   );
