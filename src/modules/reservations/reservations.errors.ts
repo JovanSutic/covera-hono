@@ -29,6 +29,19 @@ export const reservationErrors = defineErrors(
         "This apartment already has a reservation overlapping the requested dates. " +
         "Choose dates outside that range or cancel the existing reservation.",
     },
+    photosIncomplete: {
+      status: 409 as const,
+      code: "PHOTOS_INCOMPLETE" as const,
+      description: "Not every shot for the apartment has a photo.",
+      message:
+        "Every shot for this apartment needs a photo before the collection can be approved.",
+    },
+    approvalWindowClosed: {
+      status: 409 as const,
+      code: "APPROVAL_WINDOW_CLOSED" as const,
+      description: "The photo approval window has closed.",
+      message: "Photos can only be approved before the reservation's check-in.",
+    },
   },
   StandardErrorSchema,
 );
