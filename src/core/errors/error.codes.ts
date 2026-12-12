@@ -34,6 +34,7 @@ export const ERROR_REGISTRY = {
   EVIDENCE_KEY_INVALID:      { status: 400, description: "The evidence storage key was not issued for this item." },
   MAX_EVIDENCE_EXCEEDED:     { status: 400, description: "The per-item evidence limit would be exceeded." },
   MAX_ITEM_PHOTOS_EXCEEDED:  { status: 400, description: "The per-item photo limit would be exceeded." },
+  APARTMENT_SHOT_NOT_FOUND:  { status: 400, description: "A named shot does not belong to this apartment." },
 
   // ---- 401 -----------------------------------------------------------------
   AUTH_TOKEN_MISSING:   { status: 401, description: "No authentication token was supplied." },
@@ -77,6 +78,10 @@ export const ERROR_REGISTRY = {
   INCIDENT_ITEM_LOCKED:     { status: 409, description: "The item already has evidence and can no longer be re-typed." },
   INCIDENT_NOT_EDITABLE:    { status: 409, description: "The claim has been filed and can no longer be changed." },
   EVIDENCE_ARCHIVE_EMPTY:   { status: 409, description: "The claim has no evidence to archive." },
+  PHOTOS_INCOMPLETE:        { status: 409, description: "Not every shot for the apartment has a photo." },
+  APPROVAL_WINDOW_CLOSED:   { status: 409, description: "The photo approval window has closed." },
+  PHOTOS_LOCKED:            { status: 409, description: "The reservation's photos have been approved and can no longer change." },
+  PROOF_WINDOW_CLOSED:      { status: 409, description: "The reservation's check-in has passed." },
 
   // ---- 500 / other ---------------------------------------------------------
   INTERNAL_SERVER_ERROR: { status: 500, description: "An unexpected error occurred." },

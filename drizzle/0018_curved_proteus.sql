@@ -1,0 +1,1 @@
+ALTER TABLE "reservations" ADD COLUMN "photos_approved" boolean DEFAULT false NOT NULL;

@@ -3,6 +3,7 @@ import { createTestApp } from "@/core/utils/test-factory";
 import reservationsApp from "./reservations.route";
 import { usersService } from "../users/users.service";
 import { apartmentErrors } from "../apartments/apartments.errors";
+import { reservationErrors } from "./reservations.errors";
 import { ForbiddenException } from "@/core/errors/error.exceptions";
 
 const {
@@ -10,6 +11,8 @@ const {
   mockGetById,
   mockGetByIdWithInspection,
   mockGetProofPhotos,
+  mockApprovePhotos,
+  mockGetReferencePhotos,
   mockCreate,
   mockUpdate,
   mockDelete,
@@ -23,6 +26,8 @@ const {
     mockGetById: vi.fn(),
     mockGetByIdWithInspection: vi.fn(),
     mockGetProofPhotos: vi.fn(),
+    mockApprovePhotos: vi.fn(),
+    mockGetReferencePhotos: vi.fn(),
     mockCreate: vi.fn(),
     mockUpdate: vi.fn(),
     mockDelete: vi.fn(),
@@ -39,6 +44,8 @@ vi.mock("./reservations.service", () => ({
     getById: mockGetById,
     getByIdWithInspection: mockGetByIdWithInspection,
     getProofPhotos: mockGetProofPhotos,
+    approvePhotos: mockApprovePhotos,
+    getReferencePhotos: mockGetReferencePhotos,
     create: mockCreate,
     update: mockUpdate,
     delete: mockDelete,
@@ -703,6 +710,196 @@ describe("Reservations routes", () => {
       expect(mockGetProofPhotos).not.toHaveBeenCalled();
     });
   });
+
+  describe("GET /reservations/:id/reference-photos", () => {
+    const references = () =>
+      testApp.request(`/reservations/${VALID_RESERVATION_ID}/reference-photos`, {
+        headers: { Authorization: MOCK_JWT },
+      });
+
+    it("should return the previous stay's photo for each shot", async () => {
+      mockGetById.mockResolvedValue({
+        id: VALID_RESERVATION_ID,
+        apartmentId: VALID_APARTMENT_ID,
+      });
+      mockGetReferencePhotos.mockResolvedValue({
+        photos: [
+          {
+            shotId: "220e8400-e29b-41d4-a716-446655440000",
+            storageKey: "reservations/0/front-door.jpg",
+            downloadUrl: "https://r2.example/signed/front-door.jpg",
+          },
+        ],
+      });
+
+      const res = await references();
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        photos: [
+          {
+            shotId: "220e8400-e29b-41d4-a716-446655440000",
+            storageKey: "reservations/0/front-door.jpg",
+            downloadUrl: "https://r2.example/signed/front-door.jpg",
+          },
+        ],
+      });
+
+      // The last argument is the reservation the reference read is scoped to; the
+      // test harness supplies no `s3` / `r2BucketName`, and the service is mocked.
+      expect(mockGetReferencePhotos.mock.calls[0][3]).toBe(VALID_RESERVATION_ID);
+    });
+
+    it("should answer an empty list, not a 404, when there is no previous stay", async () => {
+      mockGetById.mockResolvedValue({
+        id: VALID_RESERVATION_ID,
+        apartmentId: VALID_APARTMENT_ID,
+      });
+      mockGetReferencePhotos.mockResolvedValue({ photos: [] });
+
+      const res = await references();
+
+      // D25: "no previous stay" is a real answer the client renders without an
+      // overlay, not a missing resource.
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ photos: [] });
+    });
+
+    it("should 404 for a reservation that does not exist", async () => {
+      mockGetById.mockResolvedValue(null);
+
+      const res = await references();
+
+      expect(res.status).toBe(404);
+
+      const body: any = await res.json();
+      expect(body.error.code).toBe("RESERVATION_NOT_FOUND");
+
+      expect(mockGetReferencePhotos).not.toHaveBeenCalled();
+    });
+
+    it("should 403 when the reservation belongs to another host", async () => {
+      mockGetById.mockResolvedValue({
+        id: VALID_RESERVATION_ID,
+        apartmentId: VALID_APARTMENT_ID,
+      });
+      mockAssertApartmentOwnership.mockRejectedValueOnce(
+        new ForbiddenException({
+          code: "FORBIDDEN_APARTMENT_ACCESS",
+          message: "You do not have access to this apartment.",
+          meta: { origin: "DOMAIN", apartmentId: VALID_APARTMENT_ID },
+        }),
+      );
+
+      const res = await references();
+
+      expect(res.status).toBe(403);
+
+      const body: any = await res.json();
+      expect(body.error.code).toBe("FORBIDDEN_APARTMENT_ACCESS");
+
+      expect(mockGetReferencePhotos).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("POST /reservations/:id/photos/approve", () => {
+    const approve = () =>
+      testApp.request(`/reservations/${VALID_RESERVATION_ID}/photos/approve`, {
+        method: "POST",
+        headers: { Authorization: MOCK_JWT },
+      });
+
+    it("should return the reservation, now approved and covered", async () => {
+      mockGetById.mockResolvedValue({
+        id: VALID_RESERVATION_ID,
+        apartmentId: VALID_APARTMENT_ID,
+      });
+      mockApprovePhotos.mockResolvedValue({
+        id: VALID_RESERVATION_ID,
+        apartmentId: VALID_APARTMENT_ID,
+        guestName: "John Doe",
+        checkInDatetime: "2026-12-10T15:00:00.000Z",
+        checkOutDatetime: "2026-12-14T10:00:00.000Z",
+        status: "COVERED",
+        photosApproved: true,
+        hasPhotoProof: true,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      });
+
+      const res = await approve();
+
+      expect(res.status).toBe(200);
+
+      const body: any = await res.json();
+      expect(body.status).toBe("COVERED");
+      expect(body.photosApproved).toBe(true);
+
+      expect(mockApprovePhotos).toHaveBeenCalledWith(
+        expect.any(Object),
+        VALID_RESERVATION_ID,
+      );
+    });
+
+    it("should 404 for a reservation that does not exist", async () => {
+      mockGetById.mockResolvedValue(null);
+
+      const res = await approve();
+
+      expect(res.status).toBe(404);
+
+      const body: any = await res.json();
+      expect(body.error.code).toBe("RESERVATION_NOT_FOUND");
+
+      // Same short-circuit as the two reads: nothing is written for a row that is not there.
+      expect(mockAssertApartmentOwnership).not.toHaveBeenCalled();
+      expect(mockApprovePhotos).not.toHaveBeenCalled();
+    });
+
+    it("should 409 when the apartment's shots are not all photographed", async () => {
+      mockGetById.mockResolvedValue({
+        id: VALID_RESERVATION_ID,
+        apartmentId: VALID_APARTMENT_ID,
+      });
+      mockApprovePhotos.mockRejectedValue(
+        reservationErrors.photosIncomplete({
+          id: VALID_RESERVATION_ID,
+          missing: ["220e8400-e29b-41d4-a716-446655440000"],
+        }),
+      );
+
+      const res = await approve();
+
+      expect(res.status).toBe(409);
+
+      const body: any = await res.json();
+      expect(body.success).toBe(false);
+      expect(body.error.code).toBe("PHOTOS_INCOMPLETE");
+    });
+
+    it("should 403 when the reservation belongs to another host", async () => {
+      mockGetById.mockResolvedValue({
+        id: VALID_RESERVATION_ID,
+        apartmentId: VALID_APARTMENT_ID,
+      });
+      mockAssertApartmentOwnership.mockRejectedValueOnce(
+        new ForbiddenException({
+          code: "FORBIDDEN_APARTMENT_ACCESS",
+          message: "You do not have access to this apartment.",
+          meta: { origin: "DOMAIN", apartmentId: VALID_APARTMENT_ID },
+        }),
+      );
+
+      const res = await approve();
+
+      expect(res.status).toBe(403);
+
+      const body: any = await res.json();
+      expect(body.error.code).toBe("FORBIDDEN_APARTMENT_ACCESS");
+
+      expect(mockApprovePhotos).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("guest access via ?accessId= on PATCH /reservations/{id}", () => {
@@ -736,10 +933,20 @@ describe("guest access via ?accessId= on PATCH /reservations/{id}", () => {
     });
   });
 
-  it("allows the two fields the guide's submit chain sends", async () => {
-    const res = await patchWithToken({ hasPhotoProof: true, status: "COVERED" });
+  it("allows the one field the guide's submit chain sends", async () => {
+    const res = await patchWithToken({ hasPhotoProof: true });
 
     expect(res.status).toBe(200);
+  });
+
+  it("refuses COVERED through a link, so the approval lock cannot be bypassed", async () => {
+    const res = await patchWithToken({ hasPhotoProof: true, status: "COVERED" });
+
+    // D17: the host's approval is the ONLY path to COVERED. A link holder who could
+    // still write the status would walk straight around the lock.
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("VALIDATION_ERROR");
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 
   it("refuses a date move with 400 and writes nothing", async () => {

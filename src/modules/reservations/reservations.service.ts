@@ -1,5 +1,11 @@
-import { eq, desc, asc, count, lt, gte, and } from "drizzle-orm";
-import { reservations, Reservation, NewReservation } from "@/db";
+import { eq, desc, asc, count, lt, gte, and, isNull } from "drizzle-orm";
+import {
+  reservations,
+  apartmentShots,
+  apartmentImages,
+  Reservation,
+  NewReservation,
+} from "@/db";
 import { Variables } from "@/types";
 import type {
   ReservationQuery,
@@ -8,6 +14,14 @@ import type {
   ReservationPhotos,
 } from "./reservations.schema"; // adjust path as needed
 import { buildProofShots } from "@/core/utils/proof-shots";
+import {
+  effectiveCheckIn,
+  findPreviousStayId,
+  hasCheckInPassed,
+} from "@/core/utils/stay-window";
+import { reservationErrors } from "./reservations.errors";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const SORTABLE_COLUMNS = {
   checkInDatetime: reservations.checkInDatetime,
@@ -150,6 +164,141 @@ export const reservationsService = {
       reservation.apartment.shots.filter((shot) => photographedShotIds.has(shot.id)),
       activeImages,
     ) as ReservationPhotos;
+  },
+
+  /**
+   * D10–D15: the host ends the photo collection. ONE write sets the lock, the status
+   * and the proof flag, and it is the only path to COVERED (D12).
+   *
+   * Returns `null` only when the reservation does not exist, so the caller can answer
+   * 404 through the same branch it uses everywhere else. An ALREADY-approved
+   * reservation returns unchanged rather than throwing (D15): the write is idempotent
+   * and a double-tap must not read as a failure.
+   *
+   * `now` is a parameter for the same reason `getProofWindowState` takes one — the
+   * caller owns the clock and the rule is testable without faking timers.
+   */
+  async approvePhotos(
+    db: Variables["db"],
+    id: string,
+    now: Date = new Date(),
+  ): Promise<Reservation | null> {
+    const reservation = await this.getById(db, id);
+
+    if (!reservation) return null;
+    if (reservation.photosApproved) return reservation;
+
+    // D14: the deadline is the effective check-in, the same instant the guide's
+    // window closes on.
+    if (hasCheckInPassed(reservation, now)) {
+      throw reservationErrors.approvalWindowClosed({ id });
+    }
+
+    // D13: every shot of the APARTMENT must have an active check-in photo FOR THIS
+    // RESERVATION. Both halves are load-bearing: the shots are the apartment's
+    // configuration (what the stay requires), and the images are keyed by
+    // reservationId (what this stay has actually collected).
+    const shots = await db
+      .select({ id: apartmentShots.id })
+      .from(apartmentShots)
+      .where(eq(apartmentShots.apartmentId, reservation.apartmentId));
+
+    const images = await db
+      .select({ shotId: apartmentImages.shotId })
+      .from(apartmentImages)
+      .where(
+        and(
+          eq(apartmentImages.reservationId, id),
+          eq(apartmentImages.status, "active"),
+          eq(apartmentImages.type, "checkin_state"),
+          isNull(apartmentImages.deletedAt),
+        ),
+      );
+
+    const photographed = new Set(images.map((image) => image.shotId));
+    const missing = shots
+      .map((shot) => shot.id)
+      .filter((shotId) => !photographed.has(shotId));
+
+    if (missing.length > 0) {
+      throw reservationErrors.photosIncomplete({ id, missing });
+    }
+
+    const [updated] = await db
+      .update(reservations)
+      .set({
+        photosApproved: true,
+        status: "COVERED",
+        hasPhotoProof: true,
+        updatedAt: now,
+      })
+      .where(eq(reservations.id, id))
+      .returning();
+
+    return updated ?? null;
+  },
+
+  /**
+   * D23–D26: for every shot of THIS reservation's apartment, the newest active
+   * check-in photo of the same shot in the most recent earlier stay (D25).
+   *
+   * Matching on `shotId` is the honest join: an apartment's shots are its
+   * configuration, not per-reservation rows, so the same shot id appears in every
+   * stay. `getProofPhotos` is reused for the previous stay rather than re-mapping the
+   * tree — that mapper's own comment warns that two copies of it is how one payload
+   * silently stops carrying `images`.
+   */
+  async getReferencePhotos(
+    db: Variables["db"],
+    s3: Variables["s3"],
+    bucketName: string,
+    id: string,
+  ): Promise<{ photos: Array<{ shotId: string; storageKey: string; downloadUrl: string }> }> {
+    const reservation = await this.getById(db, id);
+
+    if (!reservation) return { photos: [] };
+
+    const previousId = await findPreviousStayId(
+      db,
+      reservation.apartmentId,
+      effectiveCheckIn(reservation),
+    );
+
+    if (!previousId) return { photos: [] };
+
+    const shots = (await this.getProofPhotos(db, previousId)) as Array<{
+      id: string;
+      images: Array<{ type: string; storageKey: string; uploadedAt: Date }>;
+    }>;
+
+    const newestPerShot = new Map<string, string>();
+
+    for (const shot of shots) {
+      const candidates = shot.images
+        .filter((image) => image.type === "checkin_state")
+        .sort((a, b) => (a.uploadedAt < b.uploadedAt ? 1 : -1));
+
+      const newest = candidates[0];
+
+      if (newest) newestPerShot.set(shot.id, newest.storageKey);
+    }
+
+    return {
+      photos: await Promise.all(
+        [...newestPerShot.entries()].map(async ([shotId, storageKey]) => ({
+          shotId,
+          storageKey,
+          // D26: signed, short-lived, and handed out WITH its key — the same pair
+          // `getBaselinePhotos` returns, for the same reason: an anonymous caller
+          // must never need bucket credentials.
+          downloadUrl: await getSignedUrl(
+            s3,
+            new GetObjectCommand({ Bucket: bucketName, Key: storageKey }),
+            { expiresIn: 300 },
+          ),
+        })),
+      ),
+    };
   },
 
   async create(

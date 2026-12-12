@@ -9,6 +9,7 @@ import {
   ReservationQuerySchema,
   ReservationSchema,
   ReservationWithInspectionSchema,
+  ReferencePhotosSchema,
   UpdateReservationSchema,
 } from "./reservations.schema";
 import { authGuard } from "@/middleware/authGuard";
@@ -60,6 +61,19 @@ const getReservationByIdErrors = errorResponses([
   "APARTMENT_NOT_FOUND",
   "FORBIDDEN_APARTMENT_ACCESS",
 ]);
+/**
+ * The approve route resolves the reservation and asserts ownership itself, then
+ * refuses on the collection or the clock — so it declares no access-link codes
+ * (D11: a link holder may not approve).
+ */
+const approvePhotosErrors = errorResponses([
+  ...AUTHED,
+  ...ROLE,
+  ...VALIDATION,
+  "RESERVATION_NOT_FOUND",
+  "PHOTOS_INCOMPLETE",
+  "APPROVAL_WINDOW_CLOSED",
+]);
 
 /**
  * The photo read resolves the reservation, then asserts ownership against the
@@ -91,6 +105,66 @@ export const getReservationPhotosRoute = createRoute({
       },
     },
     ...getReservationByIdErrors,
+  },
+});
+
+/**
+ * D23/D27: the previous stay's photo for each of this stay's shots, in one call. The
+ * binding is `reservationParam`, not `apartmentParam`: an apartment-bound grant would
+ * let a link minted for one stay read another stay's reference photos in the same
+ * apartment.
+ */
+export const getReferencePhotosRoute = createRoute({
+  method: "get",
+  path: "/{id}/reference-photos",
+  tags: ["Reservations"],
+  middleware: [
+    specialAccessGuard({
+      scope: "inspection_proof",
+      bind: { kind: "reservationParam", param: "id" },
+      roles: ["admin", "host"],
+    }),
+  ] as const,
+  request: {
+    params: ReservationParamSchema,
+    query: AccessIdQuerySchema,
+  },
+  responses: {
+    200: {
+      description: "The previous stay's photo for each shot of this stay",
+      content: {
+        "application/json": {
+          schema: ReferencePhotosSchema,
+        },
+      },
+    },
+    ...getReservationByIdErrors,
+  },
+});
+
+/**
+ * D10/D11: the host ends the photo collection. No body — the resource is the whole
+ * input. Guarded by `authGuard` + `rolesGuard` and NOT by `specialAccessGuard`, so a
+ * photographer holding an access link cannot approve their own work.
+ */
+export const approvePhotosRoute = createRoute({
+  method: "post",
+  path: "/{id}/photos/approve",
+  tags: ["Reservations"],
+  middleware: [authGuard, rolesGuard(["admin", "host"])] as const,
+  request: {
+    params: ReservationParamSchema,
+  },
+  responses: {
+    200: {
+      description: "The reservation, now approved and covered",
+      content: {
+        "application/json": {
+          schema: ReservationSchema,
+        },
+      },
+    },
+    ...approvePhotosErrors,
   },
 });
 

@@ -1,10 +1,17 @@
 import { describe, it, expect, vi } from "vitest";
 import { reservationsService } from "./reservations.service";
+import { apartmentImages, apartmentShots, reservations } from "@/db";
 
 const RESERVATION_ID = "770e8400-e29b-41d4-a716-446655440000";
 const APARTMENT_ID = "660e8400-e29b-41d4-a716-446655440000";
 const PHOTOGRAPHED_SHOT_ID = "220e8400-e29b-41d4-a716-446655440000";
 const UNPHOTOGRAPHED_SHOT_ID = "221e8400-e29b-41d4-a716-446655440000";
+const MISSING_SHOT_ID = "222e8400-e29b-41d4-a716-446655440000";
+
+const CHECK_IN = new Date("2026-12-10T15:00:00.000Z");
+/** An earlier alternative check-in: the instant the approve window really closes on (D14). */
+const EARLY_CHECK_IN = new Date("2026-12-10T11:00:00.000Z");
+const ONE_MINUTE_BEFORE_CHECK_IN = new Date(CHECK_IN.getTime() - 60_000);
 
 const ASSET_TYPE = {
   id: "440e8400-e29b-41d4-a716-446655440000",
@@ -200,5 +207,142 @@ describe("reservationsService.getProofPhotos", () => {
     expect(
       args.with.apartment.with.shots.with.shotAssets.with.asset.with.assetType,
     ).toBe(true);
+  });
+});
+
+/** A plain `reservations` row, as `getById`'s flat select returns it. */
+const reservationRecord = (overrides: Record<string, unknown> = {}) => ({
+  id: RESERVATION_ID,
+  apartmentId: APARTMENT_ID,
+  checkInDatetime: CHECK_IN,
+  alternativeCheckInDatetime: null,
+  photosApproved: false,
+  status: "PENDING_PROOF",
+  hasPhotoProof: false,
+  ...overrides,
+});
+
+/**
+ * Fake for the three statements `approvePhotos` issues: the flat `select` for the
+ * row, one `select` per catalogue table, and the single `update`. The two
+ * catalogue selects are told apart by the table they read `from`, which is the
+ * only thing that distinguishes them.
+ */
+const approveDb = ({
+  record = reservationRecord() as unknown,
+  shots = [{ id: PHOTOGRAPHED_SHOT_ID }, { id: UNPHOTOGRAPHED_SHOT_ID }],
+  images = [{ shotId: PHOTOGRAPHED_SHOT_ID }],
+} = {}) => {
+  const updateReturning = vi.fn().mockResolvedValue([]);
+  const updateWhere = vi.fn(() => ({ returning: updateReturning }));
+  const updateSet = vi.fn(() => ({ where: updateWhere }));
+  const update = vi.fn(() => ({ set: updateSet }));
+
+  const select = vi.fn(() => ({
+    from: (table: unknown) => ({
+      where: () =>
+        Promise.resolve(
+          table === apartmentShots
+            ? shots
+            : table === apartmentImages
+              ? images
+              : record
+                ? [record]
+                : [],
+        ),
+    }),
+  }));
+
+  return { db: { select, update } as any, update, updateSet, updateReturning };
+};
+
+describe("reservationsService.approvePhotos", () => {
+  it("returns null and writes nothing when the reservation is gone", async () => {
+    const { db, update } = approveDb({ record: null });
+
+    await expect(
+      reservationsService.approvePhotos(db, RESERVATION_ID, ONE_MINUTE_BEFORE_CHECK_IN),
+    ).resolves.toBeNull();
+
+    // The caller answers 404 off this null; issuing the update first would have
+    // written a row for a reservation that does not exist.
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("returns the row unchanged and does not write when it is already approved", async () => {
+    const approved = reservationRecord({ photosApproved: true, status: "COVERED" });
+    const { db, update } = approveDb({ record: approved });
+
+    // `now` is PAST check-in: the idempotent early return (D15) has to win over the
+    // window refusal, or a retried approve would start failing once the window shut.
+    const result = await reservationsService.approvePhotos(
+      db,
+      RESERVATION_ID,
+      EARLY_CHECK_IN,
+    );
+
+    expect(result).toBe(approved);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuses with the missing shot ids when the collection is incomplete", async () => {
+    const { db, update } = approveDb({
+      shots: [
+        { id: PHOTOGRAPHED_SHOT_ID },
+        { id: UNPHOTOGRAPHED_SHOT_ID },
+        { id: MISSING_SHOT_ID },
+      ],
+      images: [{ shotId: PHOTOGRAPHED_SHOT_ID }, { shotId: UNPHOTOGRAPHED_SHOT_ID }],
+    });
+
+    await expect(
+      reservationsService.approvePhotos(db, RESERVATION_ID, ONE_MINUTE_BEFORE_CHECK_IN),
+    ).rejects.toMatchObject({
+      code: "PHOTOS_INCOMPLETE",
+      meta: expect.objectContaining({ missing: [MISSING_SHOT_ID] }),
+    });
+
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("sets the lock, the status and the proof flag in one write", async () => {
+    const { db, updateSet, updateReturning } = approveDb({
+      shots: [{ id: PHOTOGRAPHED_SHOT_ID }],
+      images: [{ shotId: PHOTOGRAPHED_SHOT_ID }],
+    });
+    updateReturning.mockResolvedValue([
+      reservationRecord({ photosApproved: true, status: "COVERED", hasPhotoProof: true }),
+    ]);
+
+    const result = await reservationsService.approvePhotos(
+      db,
+      RESERVATION_ID,
+      ONE_MINUTE_BEFORE_CHECK_IN,
+    );
+
+    expect(result?.photosApproved).toBe(true);
+    expect(result?.status).toBe("COVERED");
+    expect(updateSet).toHaveBeenCalledWith({
+      photosApproved: true,
+      status: "COVERED",
+      hasPhotoProof: true,
+      updatedAt: ONE_MINUTE_BEFORE_CHECK_IN,
+    });
+  });
+
+  it("refuses at the effective check-in, honouring the alternative over the plain one", async () => {
+    const record = reservationRecord({
+      checkInDatetime: CHECK_IN,
+      alternativeCheckInDatetime: EARLY_CHECK_IN,
+    });
+    const { db, update } = approveDb({ record });
+
+    // `now` is BEFORE the plain check-in but AT the alternative. Reading the plain
+    // one would let the approval through an hour after the window the guide closes on.
+    await expect(
+      reservationsService.approvePhotos(db, RESERVATION_ID, EARLY_CHECK_IN),
+    ).rejects.toMatchObject({ code: "APPROVAL_WINDOW_CLOSED" });
+
+    expect(update).not.toHaveBeenCalled();
   });
 });

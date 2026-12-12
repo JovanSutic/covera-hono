@@ -29,6 +29,34 @@ export const apartmentErrors = defineErrors(
         `This reservation already has ${ctx.count} photos and the limit is ${ctx.limit}. ` +
         "Remove some photos before adding more.",
     },
+    photosLocked: {
+      status: 409 as const,
+      code: "PHOTOS_LOCKED" as const,
+      description:
+        "The reservation's photos have been approved and can no longer change.",
+      message:
+        "The host has already approved these photos, so they can no longer be changed.",
+    },
+    proofWindowClosed: {
+      status: 409 as const,
+      code: "PROOF_WINDOW_CLOSED" as const,
+      description: "The reservation's check-in has passed.",
+      message:
+        "Photos can only be taken before the reservation's check-in, which has passed.",
+    },
+    reservationNotFound: {
+      status: 404 as const,
+      code: "RESERVATION_NOT_FOUND" as const,
+      description: "Reservation does not exist.",
+      message: "Reservation does not exist.",
+    },
+    shotNotFound: {
+      status: 400 as const,
+      code: "APARTMENT_SHOT_NOT_FOUND" as const,
+      description: "A named shot does not belong to this apartment.",
+      message: (ctx: { apartmentId: string; missing: string[] }) =>
+        `${ctx.missing.length} of the named shots do not belong to this apartment.`,
+    },
   },
   StandardErrorSchema,
 );

@@ -18,6 +18,27 @@ export const ReservationPhotosSchema = z
   .array(ShotWithAssetsSchema)
   .openapi("ReservationPhotos");
 
+/**
+ * D23 (feature 58): the previous stay's photo for each of this stay's shots, in ONE
+ * call. Per-shot routes would have been twelve round trips on a phone standing in a
+ * hallway.
+ *
+ * A shot with no counterpart in the previous stay is ABSENT from `photos` rather than
+ * present with a null url (D25), so the client's "no reference yet" branch is a
+ * length check and not a null check.
+ */
+export const ReferencePhotoSchema = z
+  .object({
+    shotId: z.uuid(),
+    storageKey: z.string(),
+    downloadUrl: z.string(),
+  })
+  .openapi("ReferencePhoto");
+
+export const ReferencePhotosSchema = z
+  .object({ photos: z.array(ReferencePhotoSchema) })
+  .openapi("ReferencePhotos");
+
 export const ReservationWithInspectionSchema = SelectReservationSchema.extend({
   inspection: InspectionSchema.nullable().optional(),
 }).openapi("ReservationWithInspection");
@@ -94,26 +115,21 @@ export const UpdateReservationSchema =
   CreateReservationSchema.partial().openapi("UpdateReservation");
 
 /**
- * What an access link may change about a reservation: exactly the two fields the
- * inspection guide's submit chain sends when it finishes — nothing else.
+ * What an access link may change about a reservation: exactly the one field the
+ * inspection guide's submit chain sends when it finishes.
  *
- * `UpdateReservationSchema` is `CreateReservationSchema.partial()`, so it would
- * also let a link-holder move `checkInDatetime` / `checkOutDatetime`, a wider
- * capability than "record that the proofs are done" and one that can collide with
- * another stay.
+ * It used to allow `status: "COVERED"` as well. Feature 58's D17 removes it: the
+ * host's approval is now the ONLY path to COVERED (D12), and a link holder who could
+ * still write the status would bypass the lock completely — the lock's whole point is
+ * that the person who took the photos is not the person who signs them off.
  *
- * `strictObject`, not `object`: a plain object STRIPS unknown keys, so
- * `safeParse` would succeed on a body carrying the dates and the move would slip
- * through. Strict is what makes the rule enforceable.
- *
- * `status` is the literal `COVERED`, not the status enum: DISPUTED, RESOLVED and
- * CLOSED are resolution states that belong to the host and the guest, not to
- * whoever is holding a photo link.
+ * `strictObject`, not `object`: a plain object STRIPS unknown keys, so `safeParse`
+ * would succeed on a body carrying `status` and the write would slip through. Strict
+ * is what makes the rule enforceable.
  */
 export const ProofCompletionSchema = z
   .strictObject({
     hasPhotoProof: z.boolean().optional(),
-    status: z.literal("COVERED").optional(),
   })
   .openapi("ProofCompletion");
 
